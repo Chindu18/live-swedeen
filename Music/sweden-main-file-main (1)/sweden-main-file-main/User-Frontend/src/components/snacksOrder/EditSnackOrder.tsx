@@ -1,0 +1,429 @@
+
+
+import React, { useEffect, useMemo, useState } from "react";
+import axios from "axios";
+import { useParams, useNavigate } from "react-router-dom";
+import { backend_url } from "@/config";
+import { log } from "console";
+
+export default function UserSnacksShop() {
+    const { bookingid } = useParams();
+    const navigate = useNavigate();
+
+    const primary = "#E54343";
+    const ink = "#060606";
+
+    const [query, setQuery] = useState("");
+    const [cart, setCart] = useState<Record<string, number>>({});
+    const [snacksData, setSnacksData] = useState<any[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [booking, setBooking] = useState<any>(null);
+    const [existingOrder, setExistingOrder] = useState<any>(null);
+
+
+    const backend = backend_url;
+    // Prefill previous snack order
+    useEffect(() => {
+        const fetchPreviousOrder = async () => {
+            try {
+                const res = await axios.get(`${backend}/snacksorder/get/${bookingid}`);
+                console.log("<< Previous Order >>", res.data);
+
+                if (res.data.success && res.data.orders?.length > 0) {
+                    const order = res.data.orders[0];
+                    const prefill = {};
+
+                    order.items.forEach((item) => {
+                        prefill[item.snackId] = item.qty;
+                    });
+
+                    setCart(prefill);
+                    setExistingOrder(order);  // store full order
+                }
+
+            } catch (err) {
+                console.error("Order fetch failed", err);
+            }
+        };
+
+        fetchPreviousOrder();
+    }, [backend, bookingid]);
+
+
+    // ✅ Checkout
+   async function handleCheckout() {
+  const cartList = buildCartList();
+  const total = cartList.reduce((a, b) => a + b.lineTotal, 0);
+
+  if (cartList.length === 0) {
+    alert("🛒 Your cart is empty!");
+    return;
+  }
+
+  const orderPayload = {
+    userPhone: booking?.phone,
+    Seats: booking?.seatNumbers,
+    userName: booking?.name || "Guest",
+    userEmail: booking?.email || "unknown@example.com",
+    bookingId: bookingid || "unknown",
+    movieName: booking?.movieName || "",
+    showdate: booking?.date || "",
+    showTime: booking?.timing || "",
+    userdetails: booking,
+    totalAmount: total,
+    items: cartList.map((item) => ({
+      snackId: item._id,
+      name: item.name,
+      price: item.price,
+      qty: item.qty,
+      lineTotal: item.lineTotal,
+    })),
+  };
+
+  try {
+    // ✅ Check if order already exists
+    let hasOrder = false;
+    try {
+      const checkRes = await axios.get(`${backend}/snacksorder/get/${bookingid}`);
+      hasOrder =
+        checkRes.status === 200 &&
+        checkRes.data.success === true &&
+        Array.isArray(checkRes.data.orders) &&
+        checkRes.data.orders.length > 0;
+    } catch (error) {
+      hasOrder = false;
+    }
+
+    if (!hasOrder) {
+      console.log("🆕 No existing order found, redirecting to OrderSnack page...");
+      window.alert("you didn't order any befor order first then modify snack then enjoy the snacks");
+      navigate(`/booking/${bookingid}/${booking?.email}/ordersnack`);
+      return;
+    }
+
+    // ✅ If order exists → update it
+    const res = await axios.put(`${backend}/snacksorder/update/${bookingid}`, orderPayload);
+    if (res.data.success) {
+      alert("✅ Snack order updated successfully!");
+      setCart({});
+      navigate("/mybookings");
+    } else {
+      alert("❌ Failed to update snack order!");
+    }
+  } catch (err) {
+    console.error("🚨 Checkout error:", err);
+    alert("⚠ Something went wrong during checkout!");
+  }
+}
+
+
+
+
+    // 🔹 Fetch Booking
+    useEffect(() => {
+        const fetchBooking = async () => {
+            try {
+                const res = await axios.get(`${backend}/dashboard/booking/${bookingid}`);
+                if (res.data.success) {
+                    setBooking(res.data.data);
+                }
+            } catch (err) {
+                console.error("Error fetching booking:", err);
+            }
+        };
+        fetchBooking();
+    }, [backend, bookingid]);
+
+    // 🔹 Fetch Snacks
+    useEffect(() => {
+        const fetchSnacks = async () => {
+            try {
+                const res = await axios.get(`${backend}/snacks/getsnack`);
+                if (res.data.success) {
+                    setSnacksData(res.data.snacks);
+                }
+            } catch (err) {
+                console.error("Error fetching snacks:", err);
+            } finally {
+                setLoading(false);
+            }
+        };
+        fetchSnacks();
+    }, [backend]);
+
+    // 🔹 Group snacks by category
+    const groupedData = useMemo(() => {
+        const grouped: Record<string, any[]> = {
+            Vegetarian: [],
+            "Non Vegetarian": [],
+            Juice: [],
+        };
+        snacksData.forEach((snack) => {
+            if (grouped[snack.category]) grouped[snack.category].push(snack);
+        });
+        return grouped;
+    }, [snacksData]);
+
+    // 🔹 Filter snacks by search query
+    const filtered = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (!q) return groupedData;
+        const next: Record<string, any[]> = {};
+        for (const [cat, items] of Object.entries(groupedData)) {
+            next[cat] = items.filter((s) => s.name.toLowerCase().includes(q));
+        }
+        return next;
+    }, [query, groupedData]);
+
+    const allItems = useMemo(() => Object.values(groupedData).flat(), [groupedData]);
+
+    // 🔹 Cart helpers
+    function getQty(id: string) {
+        return cart[id] || 0;
+    }
+    function addOne(id: string) {
+        setCart((prev) => {
+            const currentQty = prev[id] || 0;
+            // If not yet added, start from 5
+            const newQty = currentQty === 0 ? 5 : currentQty + 1;
+            return { ...prev, [id]: newQty };
+        });
+    }
+
+    function subOne(id: string) {
+        setCart((prev) => {
+            const currentQty = prev[id] || 0;
+            // If going below 5, remove it (0)
+            const newQty = currentQty - 1;
+            return { ...prev, [id]: newQty < 5 ? 0 : newQty };
+        });
+    }
+
+
+    function buildCartList() {
+        return Object.entries(cart)
+            .filter(([, q]) => q > 0)
+            .map(([id, qty]) => {
+                const item = allItems.find((i: any) => i._id === id);
+                return { ...item, qty, lineTotal: (item?.price || 0) * qty };
+            });
+    }
+
+    const cartList = buildCartList();
+    const total = cartList.reduce((a, b) => a + b.lineTotal, 0);
+    const count = cartList.reduce((a, b) => a + b.qty, 0);
+
+    if (loading) return <p className="text-center mt-20">Loading snacks...</p>;
+    // const [orderedsnack,setOrderedSnack]=useState([])
+    // useEffect(() => {
+    //     const fetchOrderSnacks = async () => {
+    //       try {
+    //         const res = await axios.get(`${backend}/snackorder/get/BKG-E6CC1A1B`);
+    //         if (res.data.success) {
+    //           console.log(res.data)
+    //           setOrderedSnack(res.data.snacks);
+    //         }
+    //       } catch (err) {
+    //         console.error("Error fetching snacks:", err);
+    //       } finally {
+    //         setLoading(false);
+    //       }
+    //     };
+    //     fetchOrderSnacks();
+    //   }, [backend]);
+
+
+    return (
+        <div className="min-h-screen bg-white" style={{ color: ink }}>
+            {/* Header */}
+            <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b shadow-sm">
+                <div className="mx-auto max-w-7xl px-4 sm:px-6 py-3 flex items-center gap-3">
+                    <span
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white"
+                        style={{ backgroundColor: primary }}
+                    >
+                        🎬
+                    </span>
+                    <h1 className="text-xl sm:text-2xl font-bold">
+                        Snacks <span style={{ color: primary }}>Shop</span>
+                    </h1>
+                    <div className="ml-auto flex items-center gap-3">
+                        <input
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            placeholder="Search snacks..."
+                            className="rounded-full px-4 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 w-40 sm:w-64"
+                            style={{ border: `2px solid ${primary}` }}
+                        />
+                        <button
+                            className="relative rounded-full px-4 py-2 text-white font-semibold"
+                            style={{ backgroundColor: primary }}
+                        >
+                            Cart
+                            {count > 0 && (
+                                <span className="absolute -top-2 -right-2 text-xs rounded-full px-2 py-0.5 bg-black text-white">
+                                    {count}
+                                </span>
+                            )}
+                        </button>
+                    </div>
+                </div>
+            </header>
+
+            {/* Booking Details */}
+            {booking && (
+                <div className="max-w-7xl mx-auto my-6 bg-white border rounded-xl px-4 py-3 shadow-sm">
+                    <h2 className="font-bold text-lg mb-2">Booking Details</h2>
+                    <p>
+                        <b>Name:</b> {booking.name}
+                    </p>
+                    <p>
+                        <b>Email:</b> {booking.email}
+                    </p>
+                    <p>
+                        <b>Phone:</b> {booking.phone}
+                    </p>
+                    <p>
+                        <b>Movie:</b> {booking.movieName}
+                    </p>
+                    <p>
+                        <b>ShowDate:</b>{" "}
+                        {new Date(booking.date).toLocaleDateString("en-GB", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                        })}
+                    </p>
+                    <p>
+                        <b>ShowTime:</b>{" "}
+                        {booking.timing}
+                    </p>
+                    <p>
+                        <b>Seats:</b>{" "}
+                        {Array.isArray(booking.seatNumbers)
+                            ? booking.seatNumbers.map((s: any) => s.seat).join(", ")
+                            : ""}
+                    </p>
+                </div>
+            )}
+
+            {/* Body */}
+            <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-12 py-6 sm:py-10 space-y-10">
+                {Object.entries(filtered).map(([category, snacks]) => (
+                    <section key={category}>
+                        <h2
+                            className="text-2xl sm:text-3xl font-bold mb-6 text-center underline underline-offset-8"
+                            style={{ textDecorationColor: primary }}
+                        >
+                            {category}
+                        </h2>
+
+                        <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+                            {snacks.map((snack: any) => {
+                                const qty = getQty(snack._id);
+                                return (
+                                    <div
+                                        key={snack._id}
+                                        className="bg-white rounded-xl border overflow-hidden shadow-sm hover:shadow-md transition"
+                                    >
+                                        {/* Image Click = add to cart */}
+                                        <div
+                                            className="relative aspect-[4/2.2] overflow-hidden cursor-pointer group"
+                                            onClick={() => addOne(snack._id)}
+                                            role="button"
+                                            aria-label={`Add ${snack.name} to cart`}
+                                            tabIndex={0}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter" || e.key === " ") {
+                                                    e.preventDefault();
+                                                    addOne(snack._id);
+                                                }
+                                            }}
+                                        >
+                                            <img
+                                                src={snack.img}
+                                                alt={snack.name}
+                                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                                loading="lazy"
+                                            />
+
+                                            {/* Qty overlay (top-right) */}
+                                            <div className="absolute right-2 top-2">
+                                                {qty > 0 ? (
+                                                    <div className="flex items-center gap-2 bg-white/90 backdrop-blur rounded-full px-2 py-1 shadow">
+                                                        <button
+                                                            className="h-6 w-6 rounded-full border flex items-center justify-center"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                subOne(snack._id);
+                                                            }}
+                                                            aria-label={`Decrease ${snack.name}`}
+                                                        >
+                                                            −
+                                                        </button>
+                                                        <span className="min-w-6 text-center text-sm">{qty}</span>
+                                                        <button
+                                                            className="bg-white/90 backdrop-blur rounded-full px-2.5 py-1 text-xs font-semibold shadow hover:bg-white"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                addOne(snack._id);
+                                                            }}
+                                                            aria-label={`Add ${snack.name}`}
+                                                        >
+                                                            +
+                                                        </button>
+
+                                                    </div>
+                                                ) : (
+                                                    <button
+                                                        className="bg-white/90 backdrop-blur rounded-full px-2.5 py-1 text-xs font-semibold shadow hover:bg-white"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            addOne(snack._id);
+                                                        }}
+                                                        aria-label={`Add ${snack.name}`}
+                                                    >
+                                                        + Add
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Content */}
+                                        <div className="p-4 text-center">
+                                            <p className="font-semibold text-base sm:text-lg" style={{ color: ink }}>
+                                                {snack.name}
+                                            </p>
+                                            <p className="text-sm text-gray-600 mt-1">SEK{snack.price}</p>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </section>
+                ))}
+
+                {/* Bottom summary (always visible) */}
+                <div className="bottom-3 z-30">
+                    <div className="mx-auto max-w-3xl rounded-full shadow-lg bg-white border px-4 py-3 flex items-center gap-3">
+                        <span className="text-sm">
+                            Items: <b>{count}</b>
+                        </span>
+                        <span className="text-sm">
+                            Total: <b>SEK{total}</b>
+                        </span>
+                        <div className="ml-auto flex items-center gap-2">
+                            <button
+                                onClick={handleCheckout}
+                                className="rounded-full px-4 py-2 text-white text-sm font-semibold"
+                                style={{ backgroundColor: primary }}
+                            >
+                                Checkout
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    );
+}
