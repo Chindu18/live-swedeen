@@ -1,6 +1,6 @@
 import admin from "../firebaseAdmin.js";
 import jwt from "jsonwebtoken";
-import Account from "../models/Account.js";
+import Account from "../Models/Account.js";
 
 // Register or login with email/password (frontend does Firebase Auth)
 export const emailLogin = async (req, res) => {
